@@ -15,7 +15,7 @@ let draft = null;   // rascunho do desejo/lugar sendo editado
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const go = (h) => { if (location.hash === h) route(); else location.hash = h; };
 const rand4 = () => 1 + Math.floor(Math.random() * 4);
-const sortida = (n) => `img/sortida-${n || 1}.svg`;
+const sortida = (n) => `sortida-${n || 1}.svg`;
 const imgFallback = (n) => `onerror="this.onerror=null;this.src='${sortida(n)}'"`;
 const primeiroNome = (p) => (p?.name || 'seu par').split(' ')[0];
 const brl = (n) => n == null ? '' : Number(n).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
@@ -164,7 +164,7 @@ function telaEntrar(modo = 'entrar', email = '') {
   <div style="height:24px"></div>
   <div class="win">
     <div class="bar"><span>wishlist_a_dois.exe</span><span aria-hidden="true">_ □ X</span></div>
-    <div class="grid" style="height:200px;background-color:var(--mint);border-bottom:2px solid var(--ink)"><img src="img/logo.svg" alt="Duas caveirinhas dividindo um presente" style="width:100%;height:100%"></div>
+    <div class="grid" style="height:200px;background-color:var(--mint);border-bottom:2px solid var(--ink)"><img src="logo.svg" alt="Duas caveirinhas dividindo um presente" style="width:100%;height:100%"></div>
     <div class="pad" style="align-items:center;padding:22px 16px"><h1 style="font-size:28px;line-height:1.05;text-align:center">WISHLIST<br>A DOIS</h1></div>
   </div>
   ${temConvite ? `<div class="status"><i></i><span>Convite guardado: <b>${esc(temConvite)}</b>. Depois de entrar, vocês já ficam ligados.</span></div>` : ''}
@@ -502,7 +502,7 @@ function abaLugares(cab, p, meu, lugares) {
     <div class="list">
       ${lugares.length ? lugares.map((l) => `
       <div class="item" style="align-items:flex-start">
-        <img class="thumb" alt="" src="${esc(l.photo_url || 'img/sortida-2.svg')}" data-pid="${esc(l.google_place_id || '')}" data-lid="${l.id}" onerror="window.__fotoLugar(this)">
+        <img class="thumb" alt="" src="${esc(l.photo_url || 'sortida-2.svg')}" data-pid="${esc(l.google_place_id || '')}" data-lid="${l.id}" onerror="window.__fotoLugar(this)">
         <div class="grow">
           <div class="t">${esc(l.name)} ${l.visited ? '<span class="tag m">FOMOS!</span>' : ''}</div>
           ${l.address ? `<div class="s">${esc(l.address)}</div>` : ''}
@@ -528,7 +528,7 @@ function abaLugares(cab, p, meu, lugares) {
 window.__fotoLugar = async (img) => {
   img.onerror = null;
   const pid = img.dataset.pid;
-  img.src = 'img/sortida-2.svg';
+  img.src = 'sortida-2.svg';
   if (!pid) return;
   const r = await chamar('ler-lugar', { placeId: pid });
   if (r.ok && r.photo) {

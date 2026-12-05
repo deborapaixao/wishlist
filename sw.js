@@ -1,9 +1,9 @@
 // Service worker simples: guarda os arquivos do app pra abrir rápido.
 // Sempre tenta a versão nova primeiro; sem internet, usa a guardada.
-const CACHE = 'wishlist-v2';
+const CACHE = 'wishlist-v3';
 const ARQUIVOS = ['./', 'index.html', 'styles.css', 'app.js', 'celebra.js', 'config.js', 'manifest.webmanifest',
-  'img/logo.svg', 'img/aurora.jpg', 'img/sasha.jpg', 'img/sortida-1.svg', 'img/sortida-2.svg', 'img/sortida-3.svg', 'img/sortida-4.svg',
-  'icons/icon-192.png', 'icons/icon-512.png'];
+  'logo.svg', 'aurora.jpg', 'sasha.jpg', 'sortida-1.svg', 'sortida-2.svg', 'sortida-3.svg', 'sortida-4.svg',
+  'icon-192.png', 'icon-512.png'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(ARQUIVOS)).then(() => self.skipWaiting()));
