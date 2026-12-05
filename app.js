@@ -38,11 +38,18 @@ function render(html, handlers = {}) {
   window.scrollTo(0, 0);
 }
 
+// ações que valem em qualquer tela
+const globais = {
+  sair: async () => { if (!confirm('Sair da sua conta?')) return; await sb.auth.signOut(); location.hash = '#/'; route(); },
+};
+
 app.addEventListener('click', (e) => {
   const el = e.target.closest('[data-act]');
-  if (!el || !acts[el.dataset.act]) return;
+  if (!el) return;
+  const fn = acts[el.dataset.act] || globais[el.dataset.act];
+  if (!fn) return;
   e.preventDefault();
-  acts[el.dataset.act](el, e);
+  fn(el, e);
 });
 app.addEventListener('change', (e) => {
   const el = e.target.closest('[data-change]');
@@ -223,8 +230,8 @@ function telaPerfilEditar(onboarding) {
       <label class="f">Seu nome<input id="nome" value="${esc(m.name || '')}" placeholder="Debora"></label>
       <label class="f">Como quer aparecer (@)<input id="handle" value="${esc(m.handle || '')}" placeholder="@debora"></label>
       <label class="f">Uma frase sobre você (opcional)<input id="bio" value="${esc(m.bio || '')}" placeholder="ex.: fã de café, show e caveirinha"></label>
-      <label class="f">Seu aniversário<input id="niver" value="${esc(m.birthday || '')}" placeholder="DD/MM" inputmode="numeric" maxlength="10"></label>
-      <div class="small">O ano é opcional. O dia serve pra lembrar seu par com antecedência.</div>
+      <label class="f">Seu aniversário<input id="niver" type="date" value="${esc(paraISO(m.birthday))}"></label>
+      <div class="small">O dia e o mês servem pra lembrar seu par com antecedência.</div>
     </div>
   </div>
   <button class="btn y" data-act="salvar">${onboarding ? 'CONTINUAR' : 'SALVAR'}</button>
@@ -236,7 +243,6 @@ function telaPerfilEditar(onboarding) {
     salvar: async (b) => {
       guardarCampos();
       if (!m.name) return toast('Coloca pelo menos seu nome.');
-      if (m.birthday && !/^\d{2}\/\d{2}(\/\d{4})?$/.test(m.birthday)) return toast('Aniversário no formato DD/MM ou DD/MM/AAAA.');
       b.disabled = true;
       const { error } = await sb.from('profiles').update({
         name: m.name, handle: m.handle, bio: m.bio, birthday: m.birthday || null, avatar_url: tmp.avatar_url, cover_url: tmp.cover_url,
@@ -249,11 +255,14 @@ function telaPerfilEditar(onboarding) {
   });
   const guardarCampos = () => {
     const v = (id) => document.getElementById(id)?.value.trim();
-    m.name = v('nome'); m.bio = v('bio'); m.birthday = v('niver');
+    m.name = v('nome'); m.bio = v('bio');
+    const iso = v('niver'); if (iso) { const [a, mo, d] = iso.split('-'); m.birthday = `${d}/${mo}/${a}`; } else if (document.getElementById('niver')) m.birthday = '';
     let hd = v('handle') || ''; if (hd && !hd.startsWith('@')) hd = '@' + hd; m.handle = hd;
   };
   desenhar();
 }
+
+const paraISO = (b) => { const x = (b || '').match(/^(\d{2})\/(\d{2})\/(\d{4})$/); return x ? `${x[3]}-${x[2]}-${x[1]}` : ''; };
 
 const passos = (n) => `<div style="display:flex;align-items:center;gap:8px;color:var(--cream);font-size:12px"><span class="px">PASSO ${n} DE 2</span><div class="progress" style="flex:1;border-color:var(--cream)"><div style="width:${50 * n}%;background:var(--yellow)"></div></div></div>`;
 
@@ -333,7 +342,7 @@ async function telaPerfil(quem, aba) {
     : `<div class="status warn"><i></i><span>Seu par ainda não entrou. <a href="#/convite">Mandar convite</a></span></div>`}
   <div class="win">
     <div class="cover grid" style="${p.cover_url ? `background-image:url('${esc(p.cover_url)}')` : ''}"></div>
-    <div class="bar" style="border-top:2px solid var(--ink)"><span>perfil.exe</span>${meu ? `<a href="#/perfil">EDITAR</a>` : '<span></span>'}</div>
+    <div class="bar" style="border-top:2px solid var(--ink)"><span>perfil.exe</span>${meu ? `<span style="display:flex;gap:14px"><a href="#/perfil">EDITAR</a><button data-act="sair">SAIR</button></span>` : '<span></span>'}</div>
     <div class="pad" style="flex-direction:row;align-items:center">
       <div class="avatar" style="${p.avatar_url ? `background-image:url('${esc(p.avatar_url)}');font-size:0` : ''}">${p.avatar_url ? '' : esc((p.name || '?')[0].toUpperCase())}</div>
       <div class="grow">
