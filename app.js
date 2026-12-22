@@ -7,7 +7,7 @@ import { FISCAIS } from './celebra.js';
 
 const sb = createClient(CONFIG.SUPABASE_URL, CONFIG.SUPABASE_KEY);
 const app = document.getElementById('app');
-const S = { user: null, me: null, par: null, code: null };
+const S = { user: null, me: null, par: null, code: null, pp: null, pets: [] };
 let acts = {};
 let draft = null;   // rascunho do desejo/lugar sendo editado
 
@@ -32,10 +32,16 @@ function toast(msg) {
   setTimeout(() => t.remove(), 2800);
 }
 
+// Ao redesenhar a MESMA tela (ex.: tocar num botão de opção), mantém a rolagem.
+// Só volta pro topo quando muda de tela.
+let ultimaTela = null;
 function render(html, handlers = {}) {
   acts = handlers;
+  const y = window.scrollY;
+  const mesmaTela = location.hash === ultimaTela;
   app.innerHTML = html;
-  window.scrollTo(0, 0);
+  window.scrollTo(0, mesmaTela ? y : 0);
+  ultimaTela = location.hash;
 }
 
 // ações que valem em qualquer tela
@@ -117,8 +123,14 @@ async function carregarBase() {
   S.par = (perfis || []).find((p) => p.id !== user.id) || null;
   S.code = null;
   if (S.me.couple_id) {
-    const { data } = await sb.from('couples').select('code').maybeSingle();
+    const [{ data }, { data: pp }, { data: pets }] = await Promise.all([
+      sb.from('couples').select('code').maybeSingle(),
+      sb.from('pet_profile').select('*').maybeSingle(),
+      sb.from('pets').select('*').order('created_at'),
+    ]);
     S.code = data?.code || null;
+    S.pp = pp || null;
+    S.pets = pets || [];
   }
 }
 
@@ -147,6 +159,13 @@ async function route() {
   if (p[0] === 'desejo') return telaDesejo(p[1]);
   if (p[0] === 'importar') return telaImportar();
   if (p[0] === 'lugar') return telaNovoLugar();
+  if (p[0] === 'pets' || p[0] === 'petdesejo' || p[0] === 'petlugar') {
+    if (!S.me.couple_id) return go('#/convite');
+    if (p[0] === 'petdesejo') return telaDesejo(p[1], true);
+    if (p[0] === 'petlugar') return telaNovoLugar(true);
+    if (p[1] === 'editar') return telaPetsEditar();
+    return telaPets(p[1] || 'desejos');
+  }
   if (p[0] === 'eu' || p[0] === 'par') {
     const quem = p[0] === 'par' && S.par ? 'par' : 'eu';
     return telaPerfil(quem, p[1] || 'desejos');
@@ -338,8 +357,7 @@ async function telaPerfil(quem, aba) {
   }
   const base = `#/${quem}`;
   const cab = `
-  ${S.par ? `<div class="who"><a href="#/eu/${aba}" class="${meu ? 'on' : ''}">MEU PERFIL</a><a href="#/par/${aba}" class="${meu ? '' : 'on'}">PERFIL DE ${esc(primeiroNome(S.par).toUpperCase())}</a></div>`
-    : `<div class="status warn"><i></i><span>Seu par ainda não entrou. <a href="#/convite">Mandar convite</a></span></div>`}
+  ${trocaPerfil(quem, aba)}
   <div class="win">
     <div class="cover grid" style="${p.cover_url ? `background-image:url('${esc(p.cover_url)}')` : ''}"></div>
     <div class="bar" style="border-top:2px solid var(--ink)"><span>perfil.exe</span>${meu ? `<span style="display:flex;gap:14px"><a href="#/perfil">EDITAR</a><button data-act="sair">SAIR</button></span>` : '<span></span>'}</div>
@@ -542,17 +560,17 @@ window.__fotoLugar = async (img) => {
   const r = await chamar('ler-lugar', { placeId: pid });
   if (r.ok && r.photo) {
     img.src = r.photo;
-    if (img.dataset.lid) await sb.from('places').update({ photo_url: r.photo }).eq('id', img.dataset.lid);
+    if (img.dataset.lid) await sb.from(img.dataset.t || 'places').update({ photo_url: r.photo }).eq('id', img.dataset.lid);
   }
 };
 
-function telaNovoLugar() {
+function telaNovoLugar(pet = false) {
   draft = { maps_url: '', name: '', address: '', hours: [], photo_url: null, google_place_id: null, lat: null, lng: null, reason: '', status: null, fonte: null };
   const ler = () => { const v = (id) => document.getElementById(id)?.value.trim() ?? ''; draft.maps_url = v('link'); if (document.getElementById('nome')) { draft.name = v('nome'); draft.address = v('end'); draft.reason = v('motivo'); } };
   const desenhar = () => render(`
   <button class="link" style="align-self:flex-start" data-act="voltar">&lt; voltar</button>
   <div class="win">
-    <div class="bar"><span>novo_lugar.exe</span></div>
+    <div class="bar"><span>${pet ? 'novo_passeio.exe' : 'novo_lugar.exe'}</span></div>
     <div class="pad">
       <label class="f">Cole o link do Google Maps<input id="link" value="${esc(draft.maps_url)}" placeholder="https://maps.app.goo.gl/..." inputmode="url" data-enter="buscar"></label>
       <button class="btn c sm" data-act="buscar">LER LINK</button>
@@ -561,10 +579,10 @@ function telaNovoLugar() {
       ${draft.status === 'warn' ? `<div class="status warn"><i></i><span>Não conseguimos ler esse link. Preenche o nome à mão que o link fica salvo.</span></div>` : ''}
       ${draft.status ? `
       <div class="imgbox grid" style="background-color:var(--pink)">${draft.photo_url ? `<img src="${esc(draft.photo_url)}" alt="Foto do lugar" onerror="this.remove()">` : `<span class="lab">SEM FOTO</span>`}</div>
-      <label class="f">Nome *<input id="nome" value="${esc(draft.name)}" placeholder="ex.: Café Tamura"></label>
+      <label class="f">Nome *<input id="nome" value="${esc(draft.name)}" placeholder="${pet ? 'ex.: Parque do Ingá' : 'ex.: Café Tamura'}"></label>
       <label class="f">Endereço<input id="end" value="${esc(draft.address)}"></label>
       ${draft.hours.length ? `<details open><summary>horários</summary><ul class="hours">${draft.hours.map((h) => `<li>${esc(h)}</li>`).join('')}</ul></details>` : ''}
-      <label class="f">Por que quero ir (opcional)<input id="motivo" value="${esc(draft.reason)}" placeholder="ex.: dizem que o café da tarde é ótimo"></label>
+      <label class="f">${pet ? 'Por que levar (opcional)' : 'Por que quero ir (opcional)'}<input id="motivo" value="${esc(draft.reason)}" placeholder="${pet ? 'ex.: tem espaço pra correr solta' : 'ex.: dizem que o café da tarde é ótimo'}"></label>
       ${draft.fonte === 'google' ? '<div class="small muted">Dados do Google Maps</div>' : ''}
       <button class="btn" data-act="salvar">SALVAR</button>` : ''}
     </div>
@@ -584,13 +602,13 @@ function telaNovoLugar() {
       ler();
       if (!draft.name) return toast('Coloca o nome do lugar.');
       b.disabled = true;
-      const { error } = await sb.from('places').insert({
+      const { error } = await sb.from(pet ? 'pet_places' : 'places').insert({
         maps_url: draft.maps_url || null, google_place_id: draft.google_place_id, name: draft.name, address: draft.address || null,
         hours: draft.hours, photo_url: draft.photo_url, lat: draft.lat, lng: draft.lng, reason: draft.reason || null,
       });
       b.disabled = false;
       if (error) return toast('Não deu pra salvar.');
-      toast('Lugar salvo!'); go('#/eu/lugares');
+      toast(pet ? 'Passeio salvo!' : 'Lugar salvo!'); go(pet ? '#/pets/passeios' : '#/eu/lugares');
     },
   });
   desenhar();
@@ -642,15 +660,320 @@ async function abaDatas(cab) {
   });
 }
 
+// ---------- TROCA DE PERFIL (eu / par / pets) ----------
+const ABA_PAR = { sobre: 'medidas', passeios: 'lugares' };
+const ABA_PET = { medidas: 'sobre', lugares: 'passeios' };
+const nomePets = () => (S.pp?.name || 'Nossas pets');
+function trocaPerfil(on, aba = 'desejos') {
+  const ap = ABA_PAR[aba] || aba, apet = ABA_PET[aba] || aba;
+  const links = [`<a href="#/eu/${ap}" class="${on === 'eu' ? 'on' : ''}">MEU PERFIL</a>`];
+  if (S.par) links.push(`<a href="#/par/${ap}" class="${on === 'par' ? 'on' : ''}">${esc(primeiroNome(S.par).toUpperCase())}</a>`);
+  if (S.me.couple_id) links.push(`<a href="#/pets/${apet}" class="${on === 'pets' ? 'on' : ''}">${esc(nomePets().toUpperCase())}</a>`);
+  return `${links.length > 1 ? `<div class="who">${links.join('')}</div>` : ''}
+  ${S.par ? '' : `<div class="status warn"><i></i><span>Seu par ainda não entrou. <a href="#/convite">Mandar convite</a></span></div>`}`;
+}
+
+// ---------- PERFIL DAS PETS ----------
+const PET_CAMPOS = [['brinquedo', 'Brinquedo favorito', 'ex.: ursinho'], ['petisco', 'Petisco favorito', 'ex.: bifinho'], ['roupa', 'Tamanho de roupinha', 'ex.: M'], ['peso', 'Peso', 'ex.: 12 kg'], ['pescoco', 'Pescoço', 'ex.: 35 cm'], ['peitoral', 'Peitoral', 'ex.: 55 cm']];
+const TIPOS_DATA = { adocao: 'CHEGOU', niver: 'NIVER', vacina: 'VACINA', outra: 'OUTRA' };
+const quemTeveIdeia = (uid) => uid === S.me.id ? primeiroNome(S.me) : S.par && uid === S.par.id ? primeiroNome(S.par) : '';
+const polaroid = (src, nome, k) => `<div class="pola" style="transform:rotate(${[-5, 4, -2, 5][k % 4]}deg)">
+  ${src ? `<img src="${esc(src)}" alt="${nome ? `Foto de ${esc(nome)}` : 'Foto'}">` : `<div class="pola-vazia">${esc((nome || '?')[0].toUpperCase())}</div>`}
+  ${nome ? `<span>${esc(nome.toUpperCase())}</span>` : ''}</div>`;
+
+async function telaPets(aba) {
+  const [{ data: desejos }, { data: lugares }] = await Promise.all([
+    sb.from('pet_wishes').select('*').order('created_at', { ascending: false }),
+    sb.from('pet_places').select('*').order('created_at', { ascending: false }),
+  ]);
+  const pp = S.pp || {};
+  const fotos = [...S.pets.map((p) => [p.photo_url, p.name]), ...(pp.photos || []).map((u) => [u, ''])];
+  const cab = `
+  ${trocaPerfil('pets', aba)}
+  <div class="win">
+    <div class="bar"><span>pets.exe</span><a href="#/pets/editar">EDITAR</a></div>
+    <div class="cover grid" style="${pp.cover_url ? `background-image:url('${esc(pp.cover_url)}')` : 'background-color:var(--mint)'}"></div>
+    <div class="pad">
+      ${fotos.length ? `<div class="polas">${fotos.map(([u, n], k) => polaroid(u, n, k)).join('')}</div>`
+        : `<a href="#/pets/editar" class="btn c sm" style="align-self:flex-start">+ COLOCAR QUEM MORA AQUI</a>`}
+      <div>
+        <h2 style="font-size:20px">${esc(nomePets().toUpperCase())}</h2>
+        <div class="small">${pp.handle ? esc(pp.handle) + ' · ' : ''}perfil de ${esc([S.me, S.par].filter(Boolean).map(primeiroNome).join(' e '))}</div>
+        ${pp.bio ? `<div class="small" style="margin-top:2px">${esc(pp.bio)}</div>` : ''}
+      </div>
+    </div>
+    <div class="stats"><div><b>${(desejos || []).length}</b>desejos</div><div><b>${(lugares || []).length}</b>passeios</div><div><b>${S.pets.length}</b>pets</div></div>
+  </div>
+  <nav class="tabs" aria-label="Abas do perfil das pets">
+    ${['desejos', 'passeios', 'sobre', 'datas'].map((t) => `<a href="#/pets/${t}" class="${aba === t ? 'on' : ''}">${t.toUpperCase()}</a>`).join('')}
+  </nav>`;
+  if (aba === 'passeios') return petPasseios(cab, lugares || []);
+  if (aba === 'sobre') return petSobre(cab);
+  if (aba === 'datas') return petDatas(cab);
+  return petDesejos(cab, desejos || []);
+}
+
+function petDesejos(cab, desejos) {
+  let filtro = sessionStorage.getItem('filtroPet') || 'todos';
+  if (filtro !== 'todos' && !S.pets.some((p) => p.name === filtro)) filtro = 'todos';
+  const desenhar = () => {
+    const lista = desejos.filter((w) => filtro === 'todos' || !w.for_pet || w.for_pet === filtro).sort((a, b) => a.bought - b.bought);
+    render(`${cab}
+    <a href="#/petdesejo/novo" class="btn y shadow" style="font-size:14px"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M12 5v14M5 12h14"/></svg>ADICIONAR PRESENTE</a>
+    <div class="win">
+      <div class="bar"><span>desejos.txt</span><span>${lista.length}</span></div>
+      ${S.pets.length > 1 ? `<div class="chips" style="padding:8px;border-bottom:2px solid var(--ink)">
+        ${['todos', ...S.pets.map((p) => p.name)].map((f) => `<button class="chip ${filtro === f ? 'on' : ''}" data-act="filtro" data-f="${esc(f)}">${f === 'todos' ? 'TUDO' : esc(f.toUpperCase())}</button>`).join('')}
+      </div>` : ''}
+      <div class="list">
+        ${lista.length ? lista.map((w) => {
+          const info = [w.for_pet ? `pra ${w.for_pet}` : S.pets.length > 1 ? (S.pets.length === 2 ? 'pras duas' : 'pra todas') : null, w.tier ? FAIXA_TXT[w.tier] : null, w.store, w.size ? `tam. ${w.size}` : null, w.price != null ? brl(w.price) : null].filter(Boolean).join(' · ');
+          const ideia = quemTeveIdeia(w.created_by);
+          return `<div class="item" style="${w.bought ? 'opacity:.75' : ''}">
+            <img class="thumb" alt="" src="${esc(w.image_url || sortida(w.generic_img))}" ${imgFallback(w.generic_img)}>
+            <div class="grow">
+              <div class="t">${esc(w.title)}</div>
+              <div class="s">${esc(info)}</div>
+              <div style="display:flex;gap:6px;margin-top:4px;flex-wrap:wrap">
+                ${w.priority === 'muito' ? '<span class="tag">QUERO MUITO</span>' : ''}
+                ${ideia ? `<span class="tag" style="background:var(--cream)">ideia de ${esc(ideia)}</span>` : ''}
+              </div>
+              ${w.note ? `<div class="s muted" style="margin-top:2px">${esc(w.note)}</div>` : ''}
+            </div>
+            <div style="display:flex;flex-direction:column;gap:6px;align-items:flex-end">
+              ${w.url ? `<a class="px" style="font-size:11px;min-height:32px;display:flex;align-items:center" href="${esc(w.url)}" target="_blank" rel="noopener">ABRIR</a>` : ''}
+              <a class="px" style="font-size:11px;min-height:32px;display:flex;align-items:center" href="#/petdesejo/${w.id}">EDITAR</a>
+              <button class="btn ${w.bought ? 'm' : 'c'} sm" data-act="compramos" data-id="${w.id}">${w.bought ? 'COMPRAMOS ✓' : 'COMPRAMOS!'}</button>
+            </div>
+          </div>`;
+        }).join('') : `<div class="empty">Nenhum presente ainda. Piscina, tapete gelado, bolinha nova... bora começar?</div>`}
+      </div>
+    </div>
+    <div class="small light">Aqui os dois adicionam e os dois veem tudo. Quando comprarem, é só marcar.</div>
+    `, {
+      filtro: (b) => { filtro = b.dataset.f; sessionStorage.setItem('filtroPet', filtro); desenhar(); },
+      compramos: async (b) => {
+        const w = desejos.find((x) => x.id === b.dataset.id); if (!w) return;
+        const v = !w.bought;
+        const { error } = await sb.from('pet_wishes').update({ bought: v, bought_by: v ? S.user.id : null }).eq('id', w.id);
+        if (error) return toast('Não deu pra marcar.');
+        w.bought = v; toast(v ? 'Comprado! Rabinho abanando.' : 'Desmarcado.'); desenhar();
+      },
+    });
+  };
+  desenhar();
+}
+
+function petPasseios(cab, lugares) {
+  render(`${cab}
+  <a href="#/petlugar/novo" class="btn y shadow">+ PASSEIO PRA FAZER</a>
+  <div class="win">
+    <div class="bar"><span>passeios.map</span><span>${lugares.length}</span></div>
+    <div class="list">
+      ${lugares.length ? lugares.map((l) => `
+      <div class="item" style="align-items:flex-start">
+        <img class="thumb" alt="" src="${esc(l.photo_url || 'sortida-2.svg')}" data-pid="${esc(l.google_place_id || '')}" data-lid="${l.id}" data-t="pet_places" onerror="window.__fotoLugar(this)">
+        <div class="grow">
+          <div class="t">${esc(l.name)} ${l.visited ? '<span class="tag m">FOMOS!</span>' : ''}</div>
+          ${l.address ? `<div class="s">${esc(l.address)}</div>` : ''}
+          ${l.reason ? `<div class="s muted">${esc(l.reason)}</div>` : ''}
+          ${l.hours?.length ? `<details><summary>horários</summary><ul class="hours">${l.hours.map((h) => `<li>${esc(h)}</li>`).join('')}</ul></details>` : ''}
+          <div style="display:flex;gap:6px;margin-top:6px;flex-wrap:wrap">
+            ${l.maps_url ? `<a class="btn c sm" href="${esc(l.maps_url)}" target="_blank" rel="noopener">MAPA</a>` : ''}
+            <button class="btn ${l.visited ? 'c' : 'm'} sm" data-act="fomos" data-id="${l.id}" data-v="${l.visited ? '0' : '1'}">${l.visited ? 'AINDA NÃO FOMOS' : 'FOMOS!'}</button>
+            <button class="btn c sm" data-act="apagar" data-id="${l.id}" aria-label="Apagar passeio">APAGAR</button>
+          </div>
+        </div>
+      </div>`).join('') : `<div class="empty">Cole um link do Google Maps de um parque ou lugar pet friendly.</div>`}
+    </div>
+  </div>
+  ${lugares.some((l) => l.google_place_id) ? '<div class="small light">Informações e fotos do Google Maps.</div>' : ''}
+  `, {
+    fomos: async (b) => { await sb.from('pet_places').update({ visited: b.dataset.v === '1' }).eq('id', b.dataset.id); if (b.dataset.v === '1') toast('Passeio feito! Cansaram as patinhas.'); route(); },
+    apagar: async (b) => { if (!confirm('Apagar esse passeio?')) return; await sb.from('pet_places').delete().eq('id', b.dataset.id); route(); },
+  });
+}
+
+function petSobre(cab) {
+  let editando = null;
+  const desenhar = () => render(`${cab}
+  <div class="win">
+    <div class="bar"><span>sobre.ini</span></div>
+    <div class="pad">
+      ${S.pets.length ? `<div class="status"><i style="background:#fff"></i><span>Tudo opcional. Peitoral: em volta do peito, logo atrás das patinhas da frente.</span></div>` : ''}
+      ${S.pets.length ? S.pets.map((p) => `
+      <div class="petcard">
+        <div class="petcard-top">
+          ${p.photo_url ? `<img src="${esc(p.photo_url)}" alt="">` : `<div class="pola-vazia" style="width:36px;height:36px;font-size:16px">${esc(p.name[0].toUpperCase())}</div>`}
+          <span class="px grow" style="font-size:14px;color:var(--ink2)">${esc(p.name.toUpperCase())}</span>
+          ${editando === p.id ? '' : `<button class="btn c sm" data-act="editar" data-id="${p.id}">EDITAR</button>`}
+        </div>
+        ${editando === p.id ? `<div class="pad" style="padding:10px">
+          <div class="row2">${PET_CAMPOS.map(([k, l, ph]) => `<label class="f">${esc(l)}<input data-k="${k}" value="${esc(p.info?.[k] || '')}" placeholder="${esc(ph)}"></label>`).join('')}</div>
+          <div class="row2"><button class="btn" data-act="salvar" data-id="${p.id}">SALVAR</button><button class="btn c" data-act="cancelar">CANCELAR</button></div>
+        </div>` : `<div class="kv" style="padding:8px">${PET_CAMPOS.map(([k, l]) => `<div>${esc(l)}<b class="${p.info?.[k] ? '' : 'no'}">${esc(p.info?.[k] || 'preencher depois')}</b></div>`).join('')}</div>`}
+      </div>`).join('') : `<div class="empty">Ainda não tem ninguém aqui. Toque em EDITAR lá em cima pra colocar o nome e a foto de cada uma.</div>`}
+    </div>
+  </div>
+  `, {
+    editar: (b) => { editando = b.dataset.id; desenhar(); },
+    cancelar: () => { editando = null; desenhar(); },
+    salvar: async (b) => {
+      const p = S.pets.find((x) => x.id === b.dataset.id); if (!p) return;
+      const info = { ...(p.info || {}) };
+      app.querySelectorAll('input[data-k]').forEach((i) => { info[i.dataset.k] = i.value.trim(); });
+      b.disabled = true;
+      const { error } = await sb.from('pets').update({ info }).eq('id', p.id);
+      b.disabled = false;
+      if (error) return toast('Não deu pra salvar.');
+      p.info = info; editando = null; toast(`Pronto, ${p.name} atualizada!`); desenhar();
+    },
+  });
+  desenhar();
+}
+
+async function petDatas(cab) {
+  const { data: datas } = await sb.from('pet_dates').select('*');
+  const hoje = new Date(); hoje.setHours(0, 0, 0, 0);
+  const proxima = (dia, mes) => { let d = new Date(hoje.getFullYear(), mes - 1, dia); if (d < hoje) d = new Date(hoje.getFullYear() + 1, mes - 1, dia); return d; };
+  const itens = (datas || []).map((d) => { const [a, mo, di] = d.date.split('-').map(Number); const q = proxima(di, mo); return { ...d, quando: q, anos: q.getFullYear() - a }; }).sort((a, b) => a.quando - b.quando);
+  const falta = (d) => { const n = Math.round((d - hoje) / 864e5); return n === 0 ? 'É HOJE!' : n === 1 ? 'AMANHÃ' : `FALTAM ${n} DIAS`; };
+  let tipo = 'adocao', pet = S.pets[0]?.name || '';
+  const sugestao = () => !pet ? '' : tipo === 'adocao' ? `Dia que ${pet} chegou` : tipo === 'niver' ? `Aniversário de ${pet}` : tipo === 'vacina' ? `Vacina de ${pet}` : '';
+  const desenhar = () => {
+    const t = document.getElementById('dt-nome')?.value ?? sugestao(), d = document.getElementById('dt-dia')?.value || '';
+    render(`${cab}
+    <div class="win">
+      <div class="bar"><span>datas.app</span><span>${itens.length}</span></div>
+      <div class="list">
+        ${itens.length ? itens.map((i) => `<div class="item">
+          <span class="tag m">${TIPOS_DATA[i.kind] || 'OUTRA'}</span>
+          <div class="grow"><div class="t">${esc(i.title)}${i.anos > 0 ? ` <span class="s">(${i.anos} ${i.anos === 1 ? 'ano' : 'anos'})</span>` : ''}</div><div class="s">${i.quando.toLocaleDateString('pt-BR', { day: '2-digit', month: 'long' })}</div></div>
+          <span class="days">${falta(i.quando)}</span>
+          <button class="chip" data-act="apagar" data-id="${i.id}" aria-label="Apagar data">×</button>
+        </div>`).join('') : '<div class="empty">Nenhuma data ainda. Que tal o dia que cada uma chegou?</div>'}
+      </div>
+    </div>
+    <div class="win"><div class="bar"><span>nova_data.exe</span></div><div class="pad">
+      <div class="small">Tipo</div>
+      <div class="seg">${Object.entries({ adocao: 'CHEGOU', niver: 'NIVER', vacina: 'VACINA', outra: 'OUTRA' }).map(([k, l]) => `<button class="${tipo === k ? 'on' : ''}" data-act="tipo" data-v="${k}">${l}</button>`).join('')}</div>
+      ${S.pets.length ? `<div class="small">De quem?</div><div class="chips">${S.pets.map((p) => `<button class="chip ${pet === p.name ? 'on' : ''}" data-act="pet" data-v="${esc(p.name)}">${esc(p.name)}</button>`).join('')}</div>` : ''}
+      <label class="f">Nome da data<input id="dt-nome" value="${esc(t)}" placeholder="ex.: Dia que a Aurora chegou"></label>
+      <label class="f">Dia<input id="dt-dia" type="date" value="${esc(d)}"></label>
+      <button class="btn c sm" data-act="add">+ GUARDAR DATA</button>
+    </div></div>
+    `, {
+      tipo: (b) => { tipo = b.dataset.v; document.getElementById('dt-nome').value = sugestao(); desenhar(); },
+      pet: (b) => { pet = b.dataset.v; document.getElementById('dt-nome').value = sugestao(); desenhar(); },
+      add: async () => {
+        const nm = document.getElementById('dt-nome').value.trim(), dia = document.getElementById('dt-dia').value;
+        if (!nm || !dia) return toast('Coloca o nome e o dia.');
+        const { error } = await sb.from('pet_dates').insert({ kind: tipo, title: nm, date: dia });
+        if (error) return toast('Não deu pra salvar.');
+        toast('Data guardada!'); route();
+      },
+      apagar: async (b) => { if (!confirm('Apagar essa data?')) return; await sb.from('pet_dates').delete().eq('id', b.dataset.id); route(); },
+    });
+  };
+  desenhar();
+}
+
+function telaPetsEditar() {
+  const pp = S.pp || {};
+  const tmp = { name: pp.name || '', handle: pp.handle || '', bio: pp.bio || '', cover_url: pp.cover_url || null, photos: [...(pp.photos || [])] };
+  const lista = S.pets.map((p) => ({ id: p.id, name: p.name, photo_url: p.photo_url }));
+  const removidos = [];
+  const ler = () => {
+    const v = (id) => document.getElementById(id)?.value.trim() ?? '';
+    tmp.name = v('pp-nome'); tmp.bio = v('pp-bio');
+    let hd = v('pp-handle'); if (hd && !hd.startsWith('@')) hd = '@' + hd; tmp.handle = hd;
+    app.querySelectorAll('input[data-pet]').forEach((i) => { lista[+i.dataset.pet].name = i.value.trim(); });
+  };
+  const subir = async (pasta, fn) => { const f = await escolherArquivo(); if (!f) return; ler(); toast('Subindo a foto...'); try { fn(await subirFoto(f, pasta)); desenhar(); } catch { toast('Não deu pra subir a foto.'); } };
+  const desenhar = () => render(`
+  <button class="link" style="align-self:flex-start" data-act="voltar">&lt; voltar</button>
+  <div class="win">
+    <div class="bar"><span>editar_pets.exe</span></div>
+    <div class="cover grid" style="${tmp.cover_url ? `background-image:url('${esc(tmp.cover_url)}')` : 'background-color:var(--mint)'}">
+      <button class="btn c sm" style="position:absolute;right:8px;top:8px" data-act="capa">${tmp.cover_url ? 'TROCAR CAPA' : '+ CAPA'}</button>
+    </div>
+    <div class="pad">
+      <label class="f">Nome do perfil<input id="pp-nome" value="${esc(tmp.name)}" placeholder="ex.: Aurora e Sasha"></label>
+      <div class="small" style="margin-top:-6px">É o nome que aparece no botão lá em cima.</div>
+      <label class="f">@ (opcional)<input id="pp-handle" value="${esc(tmp.handle)}" placeholder="@aurora.e.sasha"></label>
+      <label class="f">Frase (opcional)<input id="pp-bio" value="${esc(tmp.bio)}" placeholder="ex.: aceitamos bolinha e carinho na barriga"></label>
+    </div>
+  </div>
+  <div class="win">
+    <div class="bar"><span>quem_mora_aqui.txt</span><span>${lista.length}</span></div>
+    <div class="pad">
+      <div class="small">Toque na foto pra trocar. Cada uma aparece no perfil com o nome embaixo.</div>
+      ${lista.map((p, k) => `<div style="display:flex;align-items:center;gap:8px">
+        <button class="petfoto" data-act="fotopet" data-i="${k}" aria-label="Trocar foto" style="${p.photo_url ? `background-image:url('${esc(p.photo_url)}');font-size:0` : ''}">FOTO</button>
+        <input data-pet="${k}" value="${esc(p.name)}" placeholder="nome" aria-label="Nome da pet" style="flex:1;min-width:0">
+        <button class="chip" data-act="tirapet" data-i="${k}" aria-label="Tirar">×</button>
+      </div>`).join('')}
+      <button class="btn c sm" data-act="addpet">+ ADICIONAR PET</button>
+    </div>
+  </div>
+  <div class="win">
+    <div class="bar"><span>fotos_extras.img</span><span>OPCIONAL</span></div>
+    <div class="pad">
+      <div class="small">Fotos das duas juntas, por exemplo. Aparecem ao lado das outras.</div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        ${tmp.photos.map((u, k) => `<button class="petfoto" data-act="tirafoto" data-i="${k}" aria-label="Tirar foto" style="background-image:url('${esc(u)}');position:relative"><span class="x">×</span></button>`).join('')}
+        <button class="petfoto grid" data-act="addfoto" aria-label="Adicionar foto" style="font-size:20px">+</button>
+      </div>
+    </div>
+  </div>
+  <button class="btn y" data-act="salvar">SALVAR</button>
+  `, {
+    voltar: () => history.back(),
+    capa: () => subir('pets-capa', (u) => { tmp.cover_url = u; }),
+    fotopet: (b) => subir('pet', (u) => { lista[+b.dataset.i].photo_url = u; }),
+    addfoto: () => subir('pets-foto', (u) => { tmp.photos.push(u); }),
+    tirafoto: (b) => { ler(); tmp.photos.splice(+b.dataset.i, 1); desenhar(); },
+    addpet: () => { ler(); lista.push({ id: null, name: '', photo_url: null }); desenhar(); setTimeout(() => app.querySelector(`input[data-pet="${lista.length - 1}"]`)?.focus(), 0); },
+    tirapet: (b) => {
+      ler(); const p = lista[+b.dataset.i];
+      if (p.id && !confirm(`Tirar ${p.name || 'essa pet'} do perfil? O "sobre" dela também sai.`)) return;
+      if (p.id) removidos.push(p.id);
+      lista.splice(+b.dataset.i, 1); desenhar();
+    },
+    salvar: async (b) => {
+      ler();
+      if (!tmp.name) return toast('Coloca um nome pro perfil.');
+      b.disabled = true;
+      const r1 = await sb.from('pet_profile').upsert({ couple_id: S.me.couple_id, name: tmp.name, handle: tmp.handle || null, bio: tmp.bio || null, cover_url: tmp.cover_url, photos: tmp.photos, updated_at: new Date().toISOString() });
+      let erro = r1.error;
+      for (const p of lista) {
+        if (!p.name) continue;
+        const r = p.id ? await sb.from('pets').update({ name: p.name, photo_url: p.photo_url }).eq('id', p.id) : await sb.from('pets').insert({ name: p.name, photo_url: p.photo_url });
+        erro = erro || r.error;
+      }
+      if (removidos.length) { const r = await sb.from('pets').delete().in('id', removidos); erro = erro || r.error; }
+      b.disabled = false;
+      if (erro) return toast('Não deu pra salvar tudo. Tenta de novo?');
+      toast('Perfil salvo!'); go('#/pets/desejos');
+    },
+  });
+  desenhar();
+}
+
 // ---------- NOVO / EDITAR DESEJO ----------
-async function telaDesejo(id) {
+async function telaDesejo(id, pet = false) {
+  const tabela = pet ? 'pet_wishes' : 'wishes';
+  const volta = pet ? '#/pets/desejos' : '#/eu/desejos';
   let original = null;
   if (id && id !== 'novo') {
-    const { data } = await sb.from('wishes').select('*').eq('id', id).maybeSingle();
-    if (!data || data.owner_id !== S.user.id) return go('#/eu/desejos');
+    const { data } = await sb.from(tabela).select('*').eq('id', id).maybeSingle();
+    if (!data || (!pet && data.owner_id !== S.user.id)) return go(volta);
     original = data;
   }
-  draft = original ? { ...original, status: null } : { url: '', title: '', store: '', price: null, tier: null, size: '', color: '', priority: 'quero', note: '', image_url: null, generic_img: rand4(), status: null };
+  draft = original ? { ...original, status: null } : { url: '', title: '', store: '', price: null, tier: null, size: '', color: '', priority: 'quero', note: '', image_url: null, generic_img: rand4(), for_pet: null, status: null };
+  const praQuem = pet && S.pets.length > 1
+    ? () => `<div class="small">Pra quem?</div><div class="seg">${[[null, S.pets.length === 2 ? 'AS DUAS' : 'TODAS'], ...S.pets.map((x) => [x.name, x.name.toUpperCase()])].map(([v, l]) => `<button class="${(draft.for_pet || null) === v ? 'on' : ''}" data-act="pra" data-v="${esc(v || '')}">${esc(l)}</button>`).join('')}</div>`
+    : () => '';
 
   const ler = () => {
     const v = (k) => document.getElementById(k)?.value.trim() ?? '';
@@ -659,6 +982,8 @@ async function telaDesejo(id) {
     draft.price = pr ? Number(pr) : null;
   };
   const faixaAuto = () => faixaDoPreco(draft.price);
+  const faixaHtml = () => { const fa = faixaAuto(); return `<div class="small">${fa ? 'Faixa de preço (automática pelo valor)' : 'Sem preço? Escolhe a faixa'}</div>
+        <div class="seg">${Object.keys(FAIXAS).map((k) => `<button class="${(fa || draft.tier) === k ? 'on' : ''}" data-act="faixa" data-v="${k}" ${fa ? 'disabled' : ''}>${FAIXAS[k]}</button>`).join('')}</div>`; };
 
   const desenhar = () => {
     const fa = faixaAuto();
@@ -668,7 +993,7 @@ async function telaDesejo(id) {
     render(`
     <button class="link" style="align-self:flex-start" data-act="voltar">&lt; voltar</button>
     <div class="win">
-      <div class="bar"><span>${original ? 'editar_desejo.exe' : 'novo_desejo.exe'}</span></div>
+      <div class="bar"><span>${pet ? (original ? 'editar_mimo.exe' : 'novo_mimo.exe') : original ? 'editar_desejo.exe' : 'novo_desejo.exe'}</span></div>
       <div class="pad">
         <label class="f">Link do presente<input id="url" value="${esc(draft.url)}" placeholder="cole o link da loja" inputmode="url" data-enter="ler"></label>
         <button class="btn c sm" data-act="ler">LER LINK</button>
@@ -680,16 +1005,16 @@ async function telaDesejo(id) {
           <button class="btn c sm" data-act="trocar">${draft.image_url ? 'USAR SORTIDA' : 'TROCAR IMAGEM'}</button>
           <button class="btn c sm" data-act="foto">ENVIAR FOTO</button>
         </div>
-        <label class="f">Nome *<input id="titulo" value="${esc(draft.title)}" placeholder="ex.: Livro Caps Lock"></label>
+        <label class="f">Nome *<input id="titulo" value="${esc(draft.title)}" placeholder="${pet ? 'ex.: Piscina de cachorro' : 'ex.: Livro Caps Lock'}"></label>
+        ${praQuem()}
         <div class="row2">
           <label class="f">Loja<input id="loja" value="${esc(draft.store)}"></label>
           <label class="f">Preço<input id="preco" value="${draft.price != null ? esc(Number(draft.price).toFixed(2).replace('.', ',')) : ''}" placeholder="opcional" inputmode="decimal" data-change="preco"></label>
           <label class="f">Tamanho<input id="tam" value="${esc(draft.size)}" placeholder="opcional"></label>
           <label class="f">Cor<input id="cor" value="${esc(draft.color)}" placeholder="opcional"></label>
         </div>
-        <div class="small">${fa ? 'Faixa de preço (automática pelo valor)' : 'Sem preço? Escolhe a faixa'}</div>
-        <div class="seg">${Object.keys(FAIXAS).map((k) => `<button class="${(fa || draft.tier) === k ? 'on' : ''}" data-act="faixa" data-v="${k}" ${fa ? 'disabled' : ''}>${FAIXAS[k]}</button>`).join('')}</div>
-        <div class="small">Quanto você quer?</div>
+        <div id="faixa-box" style="display:flex;flex-direction:column;gap:8px">${faixaHtml()}</div>
+        <div class="small">${pet ? 'Quanto vocês querem?' : 'Quanto você quer?'}</div>
         <div class="seg">${Object.keys(PRIOR).map((k) => `<button class="${draft.priority === k ? 'on' : ''}" data-act="prior" data-v="${k}">${PRIOR[k]}</button>`).join('')}</div>
         <label class="f">Observação<input id="obs" value="${esc(draft.note)}" placeholder="ex.: bordado, não estampa"></label>
         <div class="small">* só o nome é obrigatório.</div>
@@ -718,9 +1043,11 @@ async function telaDesejo(id) {
       },
       trocar: () => { ler(); if (draft.image_url) draft.image_url = null; else draft.generic_img = (draft.generic_img % 4) + 1; desenhar(); },
       foto: async () => { ler(); const f = await escolherArquivo(); if (!f) return; toast('Subindo a foto...'); try { draft.image_url = await subirFoto(f, 'presente'); draft.status = null; desenhar(); } catch { toast('Não deu pra subir a foto.'); } },
-      preco: () => { ler(); desenhar(); },
+      // só atualiza a faixa, sem redesenhar a tela (senão o toque em SALVAR se perde)
+      preco: () => { ler(); const box = document.getElementById('faixa-box'); if (box) box.innerHTML = faixaHtml(); },
       faixa: (b) => { ler(); draft.tier = b.dataset.v; desenhar(); },
       prior: (b) => { ler(); draft.priority = b.dataset.v; desenhar(); },
+      pra: (b) => { ler(); draft.for_pet = b.dataset.v || null; desenhar(); },
       salvar: async (b) => {
         ler();
         if (!draft.title) return toast('Coloca pelo menos o nome do presente.');
@@ -729,15 +1056,16 @@ async function telaDesejo(id) {
           size: draft.size || null, color: draft.color || null, priority: draft.priority, note: draft.note || null,
           image_url: draft.image_url, generic_img: draft.generic_img,
         };
+        if (pet) linha.for_pet = draft.for_pet || null;
         b.disabled = true;
-        const q = original ? sb.from('wishes').update(linha).eq('id', original.id).select().single() : sb.from('wishes').insert(linha).select().single();
+        const q = original ? sb.from(tabela).update(linha).eq('id', original.id).select().single() : sb.from(tabela).insert(linha).select().single();
         const { data, error } = await q;
         b.disabled = false;
         if (error) return toast('Não deu pra salvar.');
-        if (original) { toast('Desejo atualizado!'); return go('#/eu/desejos'); }
-        comemorar(data);
+        if (original) { toast(pet ? 'Presente atualizado!' : 'Desejo atualizado!'); return go(volta); }
+        comemorar(data, pet);
       },
-      apagar: async () => { if (!confirm('Apagar esse desejo?')) return; await sb.from('wishes').delete().eq('id', original.id); go('#/eu/desejos'); },
+      apagar: async () => { if (!confirm(pet ? 'Apagar esse presente?' : 'Apagar esse desejo?')) return; await sb.from(tabela).delete().eq('id', original.id); go(volta); },
     });
   };
   desenhar();
@@ -832,8 +1160,21 @@ const FRASES = [
   'Lista mais completa, carteira do seu par mais nervosa.',
 ];
 
-function comemorar(w) {
-  let i = Math.floor(Math.random() * FRASES.length);
+const nomesPets = () => { const n = S.pets.map((p) => p.name); return n.length ? (n.length > 1 ? n.slice(0, -1).join(', ') + ' e ' + n[n.length - 1] : n[0]) : 'As pets'; };
+const frasesPets = () => {
+  const N = nomesPets(), v = S.pets.length === 1;
+  return [
+    `${N} já ${v ? 'está' : 'estão'} abanando o rabo.`,
+    'Presente anotado. Agora é esperar a festa no portão.',
+    `${N} ${v ? 'aprovou' : 'aprovaram'} e ${v ? 'quer' : 'querem'} pra ontem.`,
+    'Mais um mimo na lista.',
+    'A carteira de vocês tremeu, o rabinho abanou.',
+  ];
+};
+
+function comemorar(w, pet = false) {
+  const FRASES_ = pet ? frasesPets() : FRASES;
+  let i = Math.floor(Math.random() * FRASES_.length);
   const cores = ['#F7D774', '#F4A9B8', '#A8D8B0', '#FFF4EC', '#E9879A'];
   const confete = Array.from({ length: 22 }, (_, k) => {
     const z = [6, 8, 10][k % 3];
@@ -850,7 +1191,7 @@ function comemorar(w) {
       <h2 style="font-size:24px;line-height:1.1">PRESENTE<br>NA LISTA!</h2>
       ${FISCAIS}
       <div class="carimbo" style="width:210px;padding:4px 0;border:3px solid #E9879A;background:#FFF4EC;color:#C2465E;font-family:var(--px);font-weight:700;font-size:12px;line-height:1.2">APROVADO PELAS<br>FISCAIS DE PRESENTE</div>
-      <div id="frase" style="font-size:16px;font-weight:700;line-height:1.45;color:var(--ink2);min-height:46px;margin-top:4px">${FRASES[i]}</div>
+      <div id="frase" style="font-size:16px;font-weight:700;line-height:1.45;color:var(--ink2);min-height:46px;margin-top:4px">${esc(FRASES_[i])}</div>
       <button data-x="frase" style="min-height:36px;padding:0 12px;font-family:var(--mono);font-size:12px;background:transparent;color:var(--ink);border:0;text-decoration:underline;cursor:pointer">outra frase</button>
       <div style="display:flex;align-items:center;gap:10px;width:100%;text-align:left;border:2px solid var(--ink);background:#fff;padding:8px">
         <img class="thumb" style="width:64px;height:64px" alt="" src="${esc(w.image_url || sortida(w.generic_img))}" ${imgFallback(w.generic_img)}>
@@ -865,9 +1206,9 @@ function comemorar(w) {
   ov.addEventListener('click', (e) => {
     const a = e.target.closest('[data-x]')?.dataset.x;
     if (!a) return;
-    if (a === 'frase') { i = (i + 1) % FRASES.length; ov.querySelector('#frase').textContent = FRASES[i]; return; }
+    if (a === 'frase') { i = (i + 1) % FRASES_.length; ov.querySelector('#frase').textContent = FRASES_[i]; return; }
     ov.remove();
-    if (a === 'outro') { telaDesejo('novo'); } else go('#/eu/desejos');
+    if (a === 'outro') { ultimaTela = null; telaDesejo('novo', pet); } else go(pet ? '#/pets/desejos' : '#/eu/desejos');
   });
   document.body.appendChild(ov);
 }
@@ -875,7 +1216,7 @@ function comemorar(w) {
 // ---------- início ----------
 window.addEventListener('hashchange', route);
 // ao voltar pro app, atualiza só as telas de perfil (formulários não perdem o que foi digitado)
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && !document.querySelector('.overlay') && /^#\/(eu|par)\//.test(location.hash)) route(); });
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && !document.querySelector('.overlay') && /^#\/(eu|par|pets)\/(?!editar)/.test(location.hash)) route(); });
 sb.auth.onAuthStateChange((ev) => { if (ev === 'SIGNED_IN' || ev === 'SIGNED_OUT') setTimeout(route, 0); });
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 
